@@ -21,7 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -47,6 +48,17 @@ UART_HandleTypeDef huart2;
 DMA_HandleTypeDef hdma_usart2_tx;
 
 /* USER CODE BEGIN PV */
+
+#define ADC_BUF_LEN 256
+#define V_REF 3.3f
+#define ADC_MAX 4095.0f
+
+uint16_t adc_buffer[ADC_BUF_LEN];
+char uart_tx_buffer[128];
+
+volatile uint8_t is_data_ready = 0;
+
+float v_min, v_max, v_pp, v_avg;
 
 /* USER CODE END PV */
 
@@ -99,12 +111,48 @@ int main(void)
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
+  HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_buffer, ADC_BUF_LEN);
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+    if (is_data_ready)
+    {
+      is_data_ready = 0;
+
+      uint16_t min_raw = 4095;
+      uint16_t max_raw = 0;
+      uint16_t sum_raw = 0;
+
+      for (int i = 0; i < ADC_BUF_LEN; i++)
+      {
+        uint16_t val = adc_buffer[i];
+        if (val < min_raw) min_raw = val;
+        if (val > max_raw) max_raw = val;
+        sum_raw += val;
+      }
+
+      v_min = (min_raw/ADC_MAX)*V_REF;
+      v_max = (max_raw/ADC_MAX)*V_REF;
+      v_pp = v_max - v_min;
+      v_avg = ((sum_raw/(float)ADC_BUF_LEN)/ADC_MAX)*V_REF;
+
+      int len = snprintf(uart_tx_buffer, sizeof(uart_tx_buffer),
+      "Vmin: %.2fV | Vmax: %.2fV | Vpp: %.2fV | Vavg: %.2fV\r\n",
+      v_min, v_max, v_pp, v_avg);
+
+      if (huart2.gState == HAL_UART_STATE_READY){
+        HAL_UART_Transmit_DMA(&huart2, (uint8_t*)uart_tx_buffer, len);
+      }
+
+      HAL_Delay(200);
+      
+      
+    }
+    
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -278,6 +326,13 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc){
+  if (hadc->Instance == ADC1)
+  {
+    is_data_ready = 1;
+  }
+  
+}
 
 /* USER CODE END 4 */
 
